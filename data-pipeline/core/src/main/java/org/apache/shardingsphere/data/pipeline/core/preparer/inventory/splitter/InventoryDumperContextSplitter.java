@@ -22,6 +22,7 @@ import org.apache.shardingsphere.data.pipeline.core.context.TransmissionJobItemC
 import org.apache.shardingsphere.data.pipeline.core.context.TransmissionProcessContext;
 import org.apache.shardingsphere.data.pipeline.core.datasource.PipelineDataSource;
 import org.apache.shardingsphere.data.pipeline.core.ingest.dumper.inventory.InventoryDumperContext;
+import org.apache.shardingsphere.data.pipeline.core.ingest.dumper.mapper.ActualAndLogicTableNameMapper;
 import org.apache.shardingsphere.data.pipeline.core.ingest.position.IngestPosition;
 import org.apache.shardingsphere.data.pipeline.core.ingest.position.type.pk.UniqueKeyIngestPosition;
 import org.apache.shardingsphere.data.pipeline.core.ingest.position.type.placeholder.IngestPlaceholderPosition;
@@ -32,7 +33,6 @@ import org.apache.shardingsphere.data.pipeline.core.preparer.inventory.calculato
 import org.apache.shardingsphere.data.pipeline.core.preparer.inventory.calculator.position.InventoryPositionCalculator;
 import org.apache.shardingsphere.data.pipeline.core.ratelimit.JobRateLimitAlgorithm;
 import org.apache.shardingsphere.infra.metadata.database.schema.QualifiedTable;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -61,14 +61,14 @@ public final class InventoryDumperContextSplitter {
     }
     
     private Collection<InventoryDumperContext> splitByTable() {
-        return dumperContext.getCommonContext().getTableNameMapper().getTableNameMap().entrySet()
-                .stream().map(entry -> createTableSplitDumperContext(entry.getKey(), entry.getValue())).collect(Collectors.toList());
+        ActualAndLogicTableNameMapper mapper = dumperContext.getCommonContext().getTableNameMapper();
+        return mapper.getActualTableNames().stream().map(each -> createTableSplitDumperContext(each, mapper.getLogicTableName(each))).collect(Collectors.toList());
     }
     
-    private InventoryDumperContext createTableSplitDumperContext(final ShardingSphereIdentifier actualTableName, final ShardingSphereIdentifier logicTableName) {
+    private InventoryDumperContext createTableSplitDumperContext(final String actualTableName, final String logicTableName) {
         InventoryDumperContext result = new InventoryDumperContext(dumperContext.getCommonContext());
-        result.setActualTableName(actualTableName.toString());
-        result.setLogicTableName(logicTableName.toString());
+        result.setActualTableName(actualTableName);
+        result.setLogicTableName(logicTableName);
         result.getCommonContext().setPosition(new IngestPlaceholderPosition());
         result.setInsertColumnNames(dumperContext.getInsertColumnNames());
         result.setUniqueKeyColumns(dumperContext.getUniqueKeyColumns());
@@ -98,7 +98,6 @@ public final class InventoryDumperContextSplitter {
     private Collection<IngestPosition> getPositions(final InventoryDumperContext dumperContext, final TransmissionJobItemContext jobItemContext) {
         TransmissionJobItemProgress initProgress = jobItemContext.getInitProgress();
         if (null != initProgress) {
-            // Do NOT filter FinishedPosition here, since whole inventory tasks are required in job progress when persisting to register center.
             Collection<IngestPosition> result = initProgress.getInventory().getInventoryPosition(dumperContext.getActualTableName()).values();
             if (!result.isEmpty()) {
                 return result;
@@ -111,12 +110,12 @@ public final class InventoryDumperContextSplitter {
         }
         String schemaName = dumperContext.getCommonContext().getTableAndSchemaNameMapper().getSchemaName(dumperContext.getLogicTableName());
         int shardingSize = jobItemContext.getJobProcessContext().getProcessConfiguration().getRead().getShardingSize();
-        return new InventoryPositionCalculator(dataSource, new QualifiedTable(schemaName, dumperContext.getActualTableName()),
-                dumperContext.getUniqueKeyColumns(), tableRecordsCount, shardingSize).getPositions();
+        return new InventoryPositionCalculator(dataSource, new QualifiedTable(schemaName, dumperContext.getActualTableName()), dumperContext.getUniqueKeyColumns(), tableRecordsCount,
+                shardingSize).getPositions();
     }
     
-    private InventoryDumperContext createPrimaryKeySplitDumperContext(final InventoryDumperContext dumperContext, final IngestPosition position,
-                                                                      final int shardingItem, final int batchSize, final JobRateLimitAlgorithm rateLimitAlgorithm) {
+    private InventoryDumperContext createPrimaryKeySplitDumperContext(final InventoryDumperContext dumperContext, final IngestPosition position, final int shardingItem, final int batchSize,
+                                                                      final JobRateLimitAlgorithm rateLimitAlgorithm) {
         InventoryDumperContext result = new InventoryDumperContext(dumperContext.getCommonContext());
         result.getCommonContext().setPosition(position);
         result.setShardingItem(shardingItem);

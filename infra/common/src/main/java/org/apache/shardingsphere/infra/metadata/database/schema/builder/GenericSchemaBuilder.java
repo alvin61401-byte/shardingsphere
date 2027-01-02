@@ -36,6 +36,7 @@ import org.apache.shardingsphere.infra.metadata.database.schema.model.ShardingSp
 import org.apache.shardingsphere.infra.metadata.database.schema.reviser.MetaDataReviseEngine;
 import org.apache.shardingsphere.infra.metadata.database.schema.util.SchemaMetaDataUtils;
 import org.apache.shardingsphere.infra.rule.ShardingSphereRule;
+import org.apache.shardingsphere.infra.rule.attribute.datanode.DataNodeRuleAttribute;
 import org.apache.shardingsphere.infra.rule.attribute.table.TableMapperRuleAttribute;
 
 import java.sql.SQLException;
@@ -98,7 +99,10 @@ public final class GenericSchemaBuilder {
     private static Collection<String> getAllTableNames(final Collection<ShardingSphereRule> rules) {
         Collection<String> result = new HashSet<>();
         for (ShardingSphereRule each : rules) {
-            each.getAttributes().findAttribute(TableMapperRuleAttribute.class).ifPresent(optional -> result.addAll(optional.getLogicTableNames()));
+            each.getAttributes().findAttribute(TableMapperRuleAttribute.class).ifPresent(optional -> {
+                Optional<DataNodeRuleAttribute> dataNodes = each.getAttributes().findAttribute(DataNodeRuleAttribute.class).filter(DataNodeRuleAttribute::isDataNodeTableNameLoadedFromStorage);
+                result.addAll(dataNodes.isPresent() ? dataNodes.get().getAllDataNodes().keySet() : optional.getLogicTableNames());
+            });
         }
         return result;
     }
@@ -172,8 +176,7 @@ public final class GenericSchemaBuilder {
     }
     
     private static boolean isSchemaAvailable(final DatabaseType databaseType) {
-        return DatabaseTypedSPILoader.findService(DialectDatabaseMetaData.class, databaseType)
-                .map(each -> each.getSchemaOption().isSchemaAvailable()).orElse(false);
+        return DatabaseTypedSPILoader.findService(DialectDatabaseMetaData.class, databaseType).map(optional -> optional.getSchemaOption().isSchemaAvailable()).orElse(false);
     }
     
     private static Map<String, SchemaMetaData> translate(final Map<String, SchemaMetaData> schemaMetaDataMap, final GenericSchemaBuilderMaterial material,
@@ -187,8 +190,7 @@ public final class GenericSchemaBuilder {
     }
     
     private static Map<String, ShardingSphereSchema> revise(final Map<String, SchemaMetaData> schemaMetaDataMap, final GenericSchemaBuilderMaterial material, final DatabaseType protocolType) {
-        Collection<ShardingSphereRule> rules = material.getRules().stream()
-                .filter(each -> each.getAttributes().findAttribute(TableMapperRuleAttribute.class).isPresent()).collect(Collectors.toList());
+        Collection<ShardingSphereRule> rules = material.getRules().stream().filter(each -> each.getAttributes().findAttribute(TableMapperRuleAttribute.class).isPresent()).collect(Collectors.toList());
         return new MetaDataReviseEngine(rules, protocolType).revise(schemaMetaDataMap, material);
     }
     

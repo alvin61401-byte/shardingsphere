@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.data.pipeline.cdc;
 
+import com.cedarsoftware.util.CaseInsensitiveMap;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -64,17 +65,14 @@ import org.apache.shardingsphere.data.pipeline.core.registrycenter.repository.Pi
 import org.apache.shardingsphere.data.pipeline.core.task.PipelineTask;
 import org.apache.shardingsphere.elasticjob.api.ShardingContext;
 import org.apache.shardingsphere.infra.config.rule.RuleConfiguration;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.infra.spi.type.ordered.OrderedSPILoader;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 
 /**
  * CDC job.
@@ -103,8 +101,8 @@ public final class CDCJob implements PipelineJob {
         PipelineContextKey contextKey = PipelineJobIdUtils.parseContextKey(jobId);
         CDCJobConfiguration jobConfig = (CDCJobConfiguration) jobType.getOption().getYamlJobConfigurationSwapper().swapToObject(shardingContext.getJobParameter());
         PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager = new PipelineJobItemManager<>(jobType.getOption().getYamlJobItemProgressSwapper());
-        TransmissionProcessContext jobProcessContext = new TransmissionProcessContext(
-                jobId, PipelineProcessConfigurationUtils.fillInDefaultValue(new PipelineProcessConfigurationPersistService().load(contextKey, jobType.getType())));
+        TransmissionProcessContext jobProcessContext = new TransmissionProcessContext(jobId,
+                PipelineProcessConfigurationUtils.fillInDefaultValue(new PipelineProcessConfigurationPersistService().load(contextKey, jobType.getType())));
         PipelineGovernanceFacade governanceFacade = PipelineAPIFactory.getPipelineGovernanceFacade(contextKey);
         Collection<CDCJobItemContext> jobItemContexts = new LinkedList<>();
         for (int shardingItem = 0; shardingItem < jobConfig.getJobShardingCount(); shardingItem++) {
@@ -146,11 +144,10 @@ public final class CDCJob implements PipelineJob {
         return new IncrementalDumperContext(dumperCommonContext, jobConfig.getJobId(), jobConfig.isDecodeWithTX());
     }
     
-    private ImporterConfiguration buildImporterConfiguration(final CDCJobConfiguration jobConfig, final PipelineProcessConfiguration pipelineProcessConfig,
-                                                             final TableAndSchemaNameMapper mapper) {
-        PipelineDataSourceConfiguration dataSourceConfig = PipelineDataSourceConfigurationFactory.newInstance(
-                jobConfig.getDataSourceConfig().getType(), jobConfig.getDataSourceConfig().getParameter());
-        Map<ShardingSphereIdentifier, Collection<String>> tableAndRequiredColumnsMap = getTableAndRequiredColumnsMap(jobConfig);
+    private ImporterConfiguration buildImporterConfiguration(final CDCJobConfiguration jobConfig, final PipelineProcessConfiguration pipelineProcessConfig, final TableAndSchemaNameMapper mapper) {
+        PipelineDataSourceConfiguration dataSourceConfig = PipelineDataSourceConfigurationFactory.newInstance(jobConfig.getDataSourceConfig().getType(),
+                jobConfig.getDataSourceConfig().getParameter());
+        Map<String, Collection<String>> tableAndRequiredColumnsMap = getTableAndRequiredColumnsMap(jobConfig);
         PipelineWriteConfiguration write = pipelineProcessConfig.getWrite();
         JobRateLimitAlgorithm writeRateLimitAlgorithm = null == write.getRateLimiter()
                 ? null
@@ -159,27 +156,41 @@ public final class CDCJob implements PipelineJob {
     }
     
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private Map<ShardingSphereIdentifier, Collection<String>> getTableAndRequiredColumnsMap(final CDCJobConfiguration jobConfig) {
-        Map<ShardingSphereIdentifier, Collection<String>> result = new HashMap<>();
+    private Map<String, Collection<String>> getTableAndRequiredColumnsMap(final CDCJobConfiguration jobConfig) {
+        Map<String, Collection<String>> result = new CaseInsensitiveMap<>();
         Collection<RuleConfiguration> ruleConfigs = jobConfig.getDataSourceConfig().getRuleConfigurations();
-        Collection<ShardingSphereIdentifier> targetTableNames = jobConfig.getSchemaTableNames().stream().map(ShardingSphereIdentifier::new).collect(Collectors.toSet());
         for (Entry<RuleConfiguration, PipelineRequiredColumnsExtractor> entry : OrderedSPILoader.getServices(PipelineRequiredColumnsExtractor.class, ruleConfigs).entrySet()) {
-            result.putAll(entry.getValue().getTableAndRequiredColumnsMap(entry.getKey(), targetTableNames));
+            result.putAll(entry.getValue().getTableAndRequiredColumnsMap(entry.getKey(), jobConfig.getSchemaTableNames()));
         }
         return result;
     }
     
-    private void initTasks(final Collection<CDCJobItemContext> jobItemContexts,
-                           final PipelineGovernanceFacade governanceFacade, final PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager) {
+    private void initTasks(final Collection<CDCJobItemContext> jobItemContexts, final PipelineGovernanceFacade governanceFacade,
+                           final PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager) {
         try {
             new CDCJobPreparer(jobItemManager).initTasks(jobItemContexts);
             // CHECKSTYLE:OFF
         } catch (final RuntimeException ex) {
             // CHECKSTYLE:ON
+            notifySinkFailure(ex);
             for (PipelineJobItemContext each : jobItemContexts) {
                 initTasksFailed(each.getJobId(), each.getShardingItem(), ex, governanceFacade);
             }
             throw ex;
+        }
+    }
+    
+    private void notifySinkFailure(final Throwable cause) {
+        try {
+            if (sink instanceof CDCSink) {
+                ((CDCSink) sink).onFailure(cause);
+            }
+            // CHECKSTYLE:OFF
+        } catch (final RuntimeException ex) {
+            // CHECKSTYLE:ON
+            if (cause != ex) {
+                cause.addSuppressed(ex);
+            }
         }
     }
     
@@ -194,12 +205,7 @@ public final class CDCJob implements PipelineJob {
         Collection<CompletableFuture<?>> futures = new LinkedList<>();
         for (CDCJobItemContext each : jobItemContexts) {
             updateJobItemStatus(each, JobStatus.EXECUTE_INVENTORY_TASK, jobItemManager);
-            for (PipelineTask task : each.getInventoryTasks()) {
-                if (task.getTaskProgress().getPosition() instanceof IngestFinishedPosition) {
-                    continue;
-                }
-                futures.addAll(task.start());
-            }
+            startUnfinishedTasks(each.getInventoryTasks(), futures);
         }
         if (futures.isEmpty()) {
             return;
@@ -207,27 +213,31 @@ public final class CDCJob implements PipelineJob {
         PipelineExecuteEngine.trigger(futures, new CDCExecuteCallback("inventory", jobItemContexts.iterator().next()));
     }
     
-    private void executeIncrementalTasks(final Collection<CDCJobItemContext> jobItemContexts, final PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager) {
-        Collection<CompletableFuture<?>> futures = new LinkedList<>();
-        for (CDCJobItemContext each : jobItemContexts) {
-            updateJobItemStatus(each, JobStatus.EXECUTE_INCREMENTAL_TASK, jobItemManager);
-            for (PipelineTask task : each.getIncrementalTasks()) {
-                if (task.getTaskProgress().getPosition() instanceof IngestFinishedPosition) {
-                    continue;
-                }
-                futures.addAll(task.start());
-            }
-        }
-        PipelineExecuteEngine.trigger(futures, new CDCExecuteCallback("incremental", jobItemContexts.iterator().next()));
-    }
-    
     private void updateJobItemStatus(final CDCJobItemContext jobItemContext, final JobStatus jobStatus, final PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager) {
         jobItemContext.setStatus(jobStatus);
         jobItemManager.updateStatus(jobItemContext.getJobId(), jobItemContext.getShardingItem(), jobStatus);
     }
     
+    private void startUnfinishedTasks(final Collection<PipelineTask> tasks, final Collection<CompletableFuture<?>> futures) {
+        for (PipelineTask each : tasks) {
+            if (each.getTaskProgress().getPosition() instanceof IngestFinishedPosition) {
+                continue;
+            }
+            futures.addAll(each.start());
+        }
+    }
+    
+    private void executeIncrementalTasks(final Collection<CDCJobItemContext> jobItemContexts, final PipelineJobItemManager<TransmissionJobItemProgress> jobItemManager) {
+        Collection<CompletableFuture<?>> futures = new LinkedList<>();
+        for (CDCJobItemContext each : jobItemContexts) {
+            updateJobItemStatus(each, JobStatus.EXECUTE_INCREMENTAL_TASK, jobItemManager);
+            startUnfinishedTasks(each.getIncrementalTasks(), futures);
+        }
+        PipelineExecuteEngine.trigger(futures, new CDCExecuteCallback("incremental", jobItemContexts.iterator().next()));
+    }
+    
     @RequiredArgsConstructor
-    private class CDCExecuteCallback implements ExecuteCallback {
+    private final class CDCExecuteCallback implements ExecuteCallback {
         
         private final String identifier;
         
@@ -247,17 +257,7 @@ public final class CDCJob implements PipelineJob {
             log.error("Task {} execute failed.", identifier, throwable);
             String jobId = jobItemContext.getJobId();
             PipelineAPIFactory.getPipelineGovernanceFacade(PipelineJobIdUtils.parseContextKey(jobId)).getJobItemFacade().getErrorMessage().update(jobId, jobItemContext.getShardingItem(), throwable);
-            try {
-                if (jobItemContext.getSink() instanceof CDCSink) {
-                    ((CDCSink) jobItemContext.getSink()).onFailure(throwable);
-                }
-                // CHECKSTYLE:OFF
-            } catch (final RuntimeException ex) {
-                // CHECKSTYLE:ON
-                if (throwable != ex) {
-                    throwable.addSuppressed(ex);
-                }
-            }
+            notifySinkFailure(throwable);
             try {
                 PipelineJobRegistry.stop(jobId);
                 // CHECKSTYLE:OFF
@@ -276,7 +276,7 @@ public final class CDCJob implements PipelineJob {
                     throwable.addSuppressed(ex);
                 }
             }
-            if (0 < throwable.getSuppressed().length) {
+            if (throwable.getSuppressed().length > 0) {
                 log.warn("Task {} failure handling encountered errors.", identifier, throwable);
             }
         }

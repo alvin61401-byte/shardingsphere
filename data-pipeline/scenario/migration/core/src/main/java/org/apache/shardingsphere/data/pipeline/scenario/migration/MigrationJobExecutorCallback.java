@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.data.pipeline.scenario.migration;
 
+import com.cedarsoftware.util.CaseInsensitiveMap;
 import org.apache.shardingsphere.data.pipeline.api.PipelineDataSourceConfiguration;
 import org.apache.shardingsphere.data.pipeline.api.type.ShardingSpherePipelineDataSourceConfiguration;
 import org.apache.shardingsphere.data.pipeline.core.context.PipelineContextManager;
@@ -52,13 +53,11 @@ import org.apache.shardingsphere.infra.datanode.DataNode;
 import org.apache.shardingsphere.infra.datasource.pool.props.domain.DataSourcePoolProperties;
 import org.apache.shardingsphere.infra.metadata.database.resource.unit.StorageUnit;
 import org.apache.shardingsphere.infra.metadata.database.schema.QualifiedTable;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.infra.spi.type.ordered.OrderedSPILoader;
 
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -72,9 +71,8 @@ public final class MigrationJobExecutorCallback implements DistributedPipelineJo
     private static final String JOB_TYPE = new MigrationJobType().getType();
     
     @Override
-    public MigrationJobItemContext buildJobItemContext(final MigrationJobConfiguration jobConfig, final int shardingItem,
-                                                       final TransmissionJobItemProgress jobItemProgress, final TransmissionProcessContext jobProcessContext,
-                                                       final PipelineDataSourceManager dataSourceManager) {
+    public MigrationJobItemContext buildJobItemContext(final MigrationJobConfiguration jobConfig, final int shardingItem, final TransmissionJobItemProgress jobItemProgress,
+                                                       final TransmissionProcessContext jobProcessContext, final PipelineDataSourceManager dataSourceManager) {
         transformDataSourceConfigurations(jobConfig);
         MigrationTaskConfiguration taskConfig = buildTaskConfiguration(jobConfig, shardingItem, jobProcessContext.getProcessConfiguration(), dataSourceManager);
         return new MigrationJobItemContext(jobConfig, shardingItem, jobItemProgress, jobProcessContext, taskConfig, dataSourceManager);
@@ -99,16 +97,54 @@ public final class MigrationJobExecutorCallback implements DistributedPipelineJo
     
     private MigrationTaskConfiguration buildTaskConfiguration(final MigrationJobConfiguration jobConfig, final int jobShardingItem, final PipelineProcessConfiguration processConfig,
                                                               final PipelineDataSourceManager dataSourceManager) {
-        Map<ShardingSphereIdentifier, Collection<String>> tableAndRequiredColumnsMap = getTableAndRequiredColumnsMap(jobConfig);
+        Map<String, Collection<String>> tableAndRequiredColumnsMap = getTableAndRequiredColumnsMap(jobConfig);
         IncrementalDumperContext incrementalDumperContext = new MigrationIncrementalDumperContextCreator(jobConfig).createDumperContext(jobConfig.getJobDataNodeLine(jobShardingItem));
         PipelineDataSource targetDataSource = dataSourceManager.getDataSource(jobConfig.getTarget());
         IdentifierCasePolicy targetSchemaIdentifierPolicy = IdentifierNormalizeEngine.resolvePolicy(jobConfig.getTargetDatabaseType(), targetDataSource, IdentifierScope.SCHEMA);
         IdentifierCasePolicy targetTableIdentifierPolicy = IdentifierNormalizeEngine.resolvePolicy(jobConfig.getTargetDatabaseType(), targetDataSource, IdentifierScope.TABLE);
-        Collection<CreateTableConfiguration> createTableConfigs = buildCreateTableConfigurations(
-                jobConfig, incrementalDumperContext.getCommonContext().getTableAndSchemaNameMapper(), targetSchemaIdentifierPolicy, targetTableIdentifierPolicy);
-        ImporterConfiguration importerConfig = buildImporterConfiguration(
-                jobConfig, processConfig, tableAndRequiredColumnsMap, getTargetTableAndSchemaNameMapper(jobConfig, targetSchemaIdentifierPolicy, targetTableIdentifierPolicy));
+        Collection<CreateTableConfiguration> createTableConfigs = buildCreateTableConfigurations(jobConfig, incrementalDumperContext.getCommonContext().getTableAndSchemaNameMapper(),
+                targetSchemaIdentifierPolicy, targetTableIdentifierPolicy);
+        ImporterConfiguration importerConfig = buildImporterConfiguration(jobConfig, processConfig, tableAndRequiredColumnsMap,
+                getTargetTableAndSchemaNameMapper(jobConfig, targetSchemaIdentifierPolicy, targetTableIdentifierPolicy));
         return new MigrationTaskConfiguration(incrementalDumperContext.getCommonContext().getDataSourceName(), createTableConfigs, incrementalDumperContext, importerConfig);
+    }
+    
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Map<String, Collection<String>> getTableAndRequiredColumnsMap(final MigrationJobConfiguration jobConfig) {
+        Map<String, Collection<String>> result = new CaseInsensitiveMap<>();
+        Collection<RuleConfiguration> ruleConfigs = ((ShardingSpherePipelineDataSourceConfiguration) jobConfig.getTarget()).getRuleConfigurations();
+        for (Entry<RuleConfiguration, PipelineRequiredColumnsExtractor> entry : OrderedSPILoader.getServices(PipelineRequiredColumnsExtractor.class, ruleConfigs).entrySet()) {
+            result.putAll(entry.getValue().getTableAndRequiredColumnsMap(entry.getKey(), jobConfig.getTargetTableNames()));
+        }
+        return result;
+    }
+    
+    private Collection<CreateTableConfiguration> buildCreateTableConfigurations(final MigrationJobConfiguration jobConfig, final TableAndSchemaNameMapper mapper,
+                                                                                final IdentifierCasePolicy targetSchemaIdentifierPolicy, final IdentifierCasePolicy targetTableIdentifierPolicy) {
+        return jobConfig.getTablesFirstDataNodes().getEntries().stream()
+                .map(each -> getCreateTableConfiguration(jobConfig, mapper, each, targetSchemaIdentifierPolicy, targetTableIdentifierPolicy)).collect(Collectors.toList());
+    }
+    
+    private CreateTableConfiguration getCreateTableConfiguration(final MigrationJobConfiguration jobConfig, final TableAndSchemaNameMapper mapper, final JobDataNodeEntry jobDataNodeEntry,
+                                                                 final IdentifierCasePolicy targetSchemaIdentifierPolicy, final IdentifierCasePolicy targetTableIdentifierPolicy) {
+        DataNode dataNode = jobDataNodeEntry.getDataNodes().get(0);
+        PipelineDataSourceConfiguration sourceDataSourceConfig = jobConfig.getSources().get(dataNode.getDataSourceName());
+        String sourceSchemaName = mapper.getSchemaName(jobDataNodeEntry.getLogicTableName());
+        String targetSchemaName = null != sourceSchemaName && new DatabaseTypeRegistry(jobConfig.getTargetDatabaseType()).getDialectDatabaseMetaData().getSchemaOption().isSchemaAvailable()
+                ? IdentifierNormalizeEngine.normalize(targetSchemaIdentifierPolicy, sourceSchemaName)
+                : null;
+        String targetTableName = IdentifierNormalizeEngine.normalize(targetTableIdentifierPolicy, jobDataNodeEntry.getLogicTableName());
+        return new CreateTableConfiguration(sourceDataSourceConfig, new QualifiedTable(sourceSchemaName, dataNode.getTableName()), jobConfig.getTarget(),
+                new QualifiedTable(targetSchemaName, targetTableName));
+    }
+    
+    private ImporterConfiguration buildImporterConfiguration(final MigrationJobConfiguration jobConfig, final PipelineProcessConfiguration pipelineProcessConfig,
+                                                             final Map<String, Collection<String>> tableAndRequiredColumnsMap, final TableAndSchemaNameMapper mapper) {
+        int batchSize = pipelineProcessConfig.getWrite().getBatchSize();
+        JobRateLimitAlgorithm writeRateLimitAlgorithm = new TransmissionProcessContext(jobConfig.getJobId(), pipelineProcessConfig).getWriteRateLimitAlgorithm();
+        int retryTimes = jobConfig.getRetryTimes();
+        int concurrency = jobConfig.getConcurrency();
+        return new ImporterConfiguration(jobConfig.getTarget(), tableAndRequiredColumnsMap, mapper, batchSize, writeRateLimitAlgorithm, retryTimes, concurrency);
     }
     
     private TableAndSchemaNameMapper getTargetTableAndSchemaNameMapper(final MigrationJobConfiguration jobConfig, final IdentifierCasePolicy targetSchemaIdentifierPolicy,
@@ -122,47 +158,6 @@ public final class MigrationJobExecutorCallback implements DistributedPipelineJo
             targetTableSchemaMap.put(IdentifierNormalizeEngine.normalize(targetTableIdentifierPolicy, entry.getKey()), schemaName);
         }
         return new TableAndSchemaNameMapper(targetTableSchemaMap);
-    }
-    
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private Map<ShardingSphereIdentifier, Collection<String>> getTableAndRequiredColumnsMap(final MigrationJobConfiguration jobConfig) {
-        Map<ShardingSphereIdentifier, Collection<String>> result = new HashMap<>();
-        Collection<RuleConfiguration> ruleConfigs = ((ShardingSpherePipelineDataSourceConfiguration) jobConfig.getTarget()).getRuleConfigurations();
-        Collection<ShardingSphereIdentifier> targetTableNames = jobConfig.getTargetTableNames().stream().map(ShardingSphereIdentifier::new).collect(Collectors.toSet());
-        for (Entry<RuleConfiguration, PipelineRequiredColumnsExtractor> entry : OrderedSPILoader.getServices(PipelineRequiredColumnsExtractor.class, ruleConfigs).entrySet()) {
-            result.putAll(entry.getValue().getTableAndRequiredColumnsMap(entry.getKey(), targetTableNames));
-        }
-        return result;
-    }
-    
-    private Collection<CreateTableConfiguration> buildCreateTableConfigurations(final MigrationJobConfiguration jobConfig, final TableAndSchemaNameMapper mapper,
-                                                                                final IdentifierCasePolicy targetSchemaIdentifierPolicy,
-                                                                                final IdentifierCasePolicy targetTableIdentifierPolicy) {
-        return jobConfig.getTablesFirstDataNodes().getEntries().stream()
-                .map(each -> getCreateTableConfiguration(jobConfig, mapper, each, targetSchemaIdentifierPolicy, targetTableIdentifierPolicy)).collect(Collectors.toList());
-    }
-    
-    private CreateTableConfiguration getCreateTableConfiguration(final MigrationJobConfiguration jobConfig, final TableAndSchemaNameMapper mapper,
-                                                                 final JobDataNodeEntry jobDataNodeEntry, final IdentifierCasePolicy targetSchemaIdentifierPolicy,
-                                                                 final IdentifierCasePolicy targetTableIdentifierPolicy) {
-        DataNode dataNode = jobDataNodeEntry.getDataNodes().get(0);
-        PipelineDataSourceConfiguration sourceDataSourceConfig = jobConfig.getSources().get(dataNode.getDataSourceName());
-        String sourceSchemaName = mapper.getSchemaName(jobDataNodeEntry.getLogicTableName());
-        String targetSchemaName = null != sourceSchemaName && new DatabaseTypeRegistry(jobConfig.getTargetDatabaseType()).getDialectDatabaseMetaData().getSchemaOption().isSchemaAvailable()
-                ? IdentifierNormalizeEngine.normalize(targetSchemaIdentifierPolicy, sourceSchemaName)
-                : null;
-        String targetTableName = IdentifierNormalizeEngine.normalize(targetTableIdentifierPolicy, jobDataNodeEntry.getLogicTableName());
-        return new CreateTableConfiguration(sourceDataSourceConfig, new QualifiedTable(sourceSchemaName, dataNode.getTableName()),
-                jobConfig.getTarget(), new QualifiedTable(targetSchemaName, targetTableName));
-    }
-    
-    private ImporterConfiguration buildImporterConfiguration(final MigrationJobConfiguration jobConfig, final PipelineProcessConfiguration pipelineProcessConfig,
-                                                             final Map<ShardingSphereIdentifier, Collection<String>> tableAndRequiredColumnsMap, final TableAndSchemaNameMapper mapper) {
-        int batchSize = pipelineProcessConfig.getWrite().getBatchSize();
-        JobRateLimitAlgorithm writeRateLimitAlgorithm = new TransmissionProcessContext(jobConfig.getJobId(), pipelineProcessConfig).getWriteRateLimitAlgorithm();
-        int retryTimes = jobConfig.getRetryTimes();
-        int concurrency = jobConfig.getConcurrency();
-        return new ImporterConfiguration(jobConfig.getTarget(), tableAndRequiredColumnsMap, mapper, batchSize, writeRateLimitAlgorithm, retryTimes, concurrency);
     }
     
     @Override

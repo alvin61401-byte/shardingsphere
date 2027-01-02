@@ -57,7 +57,7 @@ public final class SingleMutableDataNodeRuleAttribute implements MutableDataNode
     
     @Override
     public ShardingSphereRule copyRuleAndPut(final String dataSourceName, final String schemaName, final String tableName) {
-        return singleRule.copyAndPut(dataSourceName, schemaName, tableName);
+        return dataSourceNames.contains(dataSourceName) ? singleRule.copyAndPut(dataSourceName, schemaName, tableName) : singleRule;
     }
     
     @Override
@@ -69,9 +69,11 @@ public final class SingleMutableDataNodeRuleAttribute implements MutableDataNode
     @Override
     public void put(final String dataSourceName, final String schemaName, final String tableName) {
         if (dataSourceNames.contains(dataSourceName)) {
-            Collection<DataNode> dataNodes = singleTableDataNodes.computeIfAbsent(tableName, key -> new LinkedHashSet<>());
+            Collection<DataNode> dataNodes = singleTableDataNodes.computeIfAbsent(tableName, key -> {
+                tableMapperRuleAttribute.addTableName(key);
+                return new LinkedHashSet<>();
+            });
             dataNodes.add(new DataNode(dataSourceName, schemaName, tableName));
-            tableMapperRuleAttribute.getLogicTableNames().add(tableName);
             addTableConfiguration(dataSourceName, schemaName, tableName);
         }
     }
@@ -126,7 +128,7 @@ public final class SingleMutableDataNodeRuleAttribute implements MutableDataNode
         }
         if (dataNodes.isEmpty()) {
             singleTableDataNodes.remove(tableName);
-            tableMapperRuleAttribute.getLogicTableNames().remove(tableName);
+            tableMapperRuleAttribute.removeTableName(tableName);
         }
     }
     
@@ -154,9 +156,9 @@ public final class SingleMutableDataNodeRuleAttribute implements MutableDataNode
      */
     public Collection<DataNode> findTableDataNodes(final String tableName) {
         for (String each : findMatchedTableKeys(tableName)) {
-            Collection<DataNode> dataNodes = singleTableDataNodes.get(each);
-            if (null != dataNodes) {
-                return dataNodes;
+            Collection<DataNode> result = singleTableDataNodes.get(each);
+            if (null != result) {
+                return result;
             }
         }
         return Collections.emptyList();
@@ -177,8 +179,7 @@ public final class SingleMutableDataNodeRuleAttribute implements MutableDataNode
     }
     
     @Override
-    public ShardingSphereRule reloadRule(final RuleConfiguration ruleConfig, final String databaseName, final Map<String, DataSource> dataSourceMap,
-                                         final Collection<ShardingSphereRule> builtRules) {
+    public ShardingSphereRule reloadRule(final RuleConfiguration ruleConfig, final String databaseName, final Map<String, DataSource> dataSourceMap, final Collection<ShardingSphereRule> builtRules) {
         return new SingleRule((SingleRuleConfiguration) ruleConfig, databaseName, protocolType, dataSourceMap, builtRules);
     }
 }

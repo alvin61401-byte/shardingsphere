@@ -75,6 +75,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.sameInstance;
@@ -206,7 +207,7 @@ class SingleRuleTest {
     @Test
     void assertFindSingleLogicalDataSourceWhenMultipleLogicalDataSources() {
         DataSourceMapperRuleAttribute mapperRuleAttribute = mock(DataSourceMapperRuleAttribute.class);
-        Map<String, Collection<String>> dataSourceMapper = new LinkedHashMap<>();
+        Map<String, Collection<String>> dataSourceMapper = new LinkedHashMap<>(3);
         dataSourceMapper.put("logic_ds_0", Collections.singleton("foo_ds"));
         dataSourceMapper.put("logic_ds_1", Collections.singleton("bar_ds"));
         when(mapperRuleAttribute.getDataSourceMapper()).thenReturn(dataSourceMapper);
@@ -254,14 +255,14 @@ class SingleRuleTest {
     @Test
     void assertCopyAndPut() {
         SingleRule original = new SingleRule(ruleConfig, "foo_db", databaseType, dataSourceMap, Collections.singleton(mock(ShardingSphereRule.class, RETURNS_DEEP_STUBS)));
-        SingleRule copied = original.copyAndPut("foo_ds", "foo_db", "teacher");
-        assertThat(copied, not(sameInstance(original)));
+        SingleRule actual = original.copyAndPut("foo_ds", "foo_db", "teacher");
+        assertThat(actual, not(sameInstance(original)));
         assertFalse(original.getSingleTableDataNodes().containsKey("teacher"));
         assertFalse(original.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("teacher"));
         assertFalse(original.getConfiguration().getLogicTableNames().contains("teacher"));
-        assertTrue(copied.getSingleTableDataNodes().containsKey("teacher"));
-        assertTrue(copied.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("teacher"));
-        assertTrue(copied.getConfiguration().getLogicTableNames().contains("teacher"));
+        assertTrue(actual.getSingleTableDataNodes().containsKey("teacher"));
+        assertTrue(actual.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("teacher"));
+        assertTrue(actual.getConfiguration().getLogicTableNames().contains("teacher"));
     }
     
     @Test
@@ -278,21 +279,66 @@ class SingleRuleTest {
     @Test
     void assertCopyAndRemove() {
         SingleRule original = new SingleRule(ruleConfig, "foo_db", databaseType, dataSourceMap, Collections.singleton(mock(ShardingSphereRule.class, RETURNS_DEEP_STUBS)));
-        SingleRule copied = original.copyAndRemove("foo_db", "employee");
-        assertThat(copied, not(sameInstance(original)));
+        SingleRule actual = original.copyAndRemove("foo_db", "employee");
+        assertThat(actual, not(sameInstance(original)));
         assertTrue(original.getSingleTableDataNodes().containsKey("employee"));
         assertTrue(original.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("employee"));
         assertTrue(original.getConfiguration().getLogicTableNames().contains("employee"));
-        assertFalse(copied.getSingleTableDataNodes().containsKey("employee"));
-        assertFalse(copied.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("employee"));
-        assertFalse(copied.getConfiguration().getLogicTableNames().contains("employee"));
+        assertFalse(actual.getSingleTableDataNodes().containsKey("employee"));
+        assertFalse(actual.getAttributes().getAttribute(TableMapperRuleAttribute.class).getLogicTableNames().contains("employee"));
+        assertFalse(actual.getConfiguration().getLogicTableNames().contains("employee"));
+    }
+    
+    @ParameterizedTest(name = "{0}.{1} then {2}.{3}")
+    @MethodSource("caseDistinctDataNodeUpdatesArguments")
+    void assertCaseDistinctDataNodeUpdates(final String firstSchema, final String firstTable, final String secondSchema, final String secondTable) {
+        SingleRule rule = new SingleRule(new SingleRuleConfiguration(), "foo_db", databaseType, dataSourceMap, Collections.emptyList());
+        RuleMetaData original = new RuleMetaData(Collections.singleton(rule)).copyAndPutDataNode("foo_ds", firstSchema, firstTable);
+        RuleMetaData actual = original.copyAndPutDataNode("foo_ds", secondSchema, secondTable);
+        DataNode expectedFirst = new DataNode("foo_ds", firstSchema, firstTable);
+        DataNode expectedSecond = new DataNode("foo_ds", secondSchema, secondTable);
+        assertThat(original.getSingleRule(SingleRule.class).getSingleTableDataNodes(), is(Collections.singletonMap(firstTable, Collections.singleton(expectedFirst))));
+        assertThat(actual, not(sameInstance(original)));
+        assertThat(actual.copyAndPutDataNode("foo_ds", secondSchema, secondTable), sameInstance(actual));
+        SingleRule actualRemaining = actual.copyAndRemoveDataNode(firstSchema, firstTable).getSingleRule(SingleRule.class);
+        assertThat(actualRemaining.getSingleTableDataNodes(), is(Collections.singletonMap(secondTable, Collections.singleton(expectedSecond))));
+        assertThat(actualRemaining.getConfiguration().getTables(), is(Collections.singletonList("foo_ds." + secondTable)));
+        assertThat(actual.getSingleRule(SingleRule.class).getSingleTableDataNodes().values().stream().flatMap(Collection::stream).collect(Collectors.toList()),
+                containsInAnyOrder(expectedFirst, expectedSecond));
+    }
+    
+    @ParameterizedTest(name = "{0}.{1}")
+    @MethodSource("removeMissingDataNodeArguments")
+    void assertRemoveMissingDataNodePreservesSnapshot(final String schemaName, final String tableName) {
+        SingleRule rule = new SingleRule(ruleConfig, "foo_db", databaseType, dataSourceMap, Collections.emptyList());
+        RuleMetaData original = new RuleMetaData(Collections.singleton(rule));
+        RuleMetaData actual = original.copyAndRemoveDataNode(schemaName, tableName);
+        assertTrue(actual.getSingleRule(SingleRule.class).getSingleTableDataNodes().containsKey("employee"));
+        assertThat(actual, sameInstance(original));
+    }
+    
+    @Test
+    void assertPutDataNodeWithUnmanagedDataSource() {
+        SingleRule rule = new SingleRule(ruleConfig, "foo_db", databaseType, dataSourceMap, Collections.emptyList());
+        RuleMetaData original = new RuleMetaData(Collections.singleton(rule));
+        assertThat(original.copyAndPutDataNode("other_ds", "foo_db", "EMPLOYEE"), sameInstance(original));
+    }
+    
+    @Test
+    void assertCaseDistinctTableUpdatesMatchInitialLoad() throws SQLException {
+        Map<String, DataSource> dataSources = Collections.singletonMap("foo_ds", mockDataSource("foo_ds", Arrays.asList("Foo_Tbl", "foo_tbl")));
+        SingleRule expected = new SingleRule(new SingleRuleConfiguration(Collections.singleton("*.*"), null), "foo_db", databaseType, dataSources, Collections.emptyList());
+        SingleRule empty = new SingleRule(new SingleRuleConfiguration(), "foo_db", databaseType, dataSources, Collections.emptyList());
+        RuleMetaData original = new RuleMetaData(Collections.singleton(empty));
+        RuleMetaData actual = original.copyAndPutDataNode("foo_ds", "foo_db", "Foo_Tbl").copyAndPutDataNode("foo_ds", "foo_db", "foo_tbl");
+        assertThat(actual.getSingleRule(SingleRule.class).getSingleTableDataNodes(), is(expected.getSingleTableDataNodes()));
     }
     
     @Test
     void assertConcurrentRuleMetaDataPublication() throws Exception {
         SingleRule original = new SingleRule(ruleConfig, "foo_db", databaseType, dataSourceMap, Collections.singleton(mock(ShardingSphereRule.class, RETURNS_DEEP_STUBS)));
-        ShardingSphereDatabase database = new ShardingSphereDatabase("foo_db", databaseType, mock(ResourceMetaData.class),
-                new RuleMetaData(Collections.singleton(original)), Collections.emptyList(), new ConfigurationProperties(new Properties()));
+        ShardingSphereDatabase database = new ShardingSphereDatabase("foo_db", databaseType, mock(ResourceMetaData.class), new RuleMetaData(Collections.singleton(original)), Collections.emptyList(),
+                new ConfigurationProperties(new Properties()));
         CountDownLatch writing = new CountDownLatch(1);
         ExecutorService executorService = Executors.newFixedThreadPool(2);
         try {
@@ -309,7 +355,7 @@ class SingleRuleTest {
             Future<?> reader = executorService.submit(() -> {
                 do {
                     assertSingleRuleSnapshot(database.getRuleMetaData(), "teacher");
-                } while (0L < writing.getCount());
+                } while (writing.getCount() > 0L);
             });
             writer.get();
             reader.get();
@@ -448,6 +494,18 @@ class SingleRuleTest {
         when(table.containsIndex(identifierValue)).thenReturn(true);
         when(table.getName()).thenReturn("employee");
         return result;
+    }
+    
+    private static Stream<Arguments> caseDistinctDataNodeUpdatesArguments() {
+        return Stream.of(
+                Arguments.of("Foo_Schema", "foo_tbl", "foo_schema", "foo_tbl"),
+                Arguments.of("foo_schema", "foo_tbl", "Foo_Schema", "foo_tbl"),
+                Arguments.of("public", "Foo_Tbl", "public", "foo_tbl"),
+                Arguments.of("public", "foo_tbl", "public", "Foo_Tbl"));
+    }
+    
+    private static Stream<Arguments> removeMissingDataNodeArguments() {
+        return Stream.of(Arguments.of("foo_db", "EMPLOYEE"), Arguments.of("FOO_DB", "employee"), Arguments.of("foo_db", "missing_tbl"));
     }
     
     private static Stream<Arguments> getSingleTableDataNodesArguments() {

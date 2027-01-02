@@ -51,7 +51,6 @@ import org.apache.shardingsphere.infra.datasource.pool.props.domain.DataSourcePo
 import org.apache.shardingsphere.infra.instance.metadata.InstanceType;
 import org.apache.shardingsphere.infra.metadata.database.resource.unit.StorageUnit;
 import org.apache.shardingsphere.infra.metadata.database.schema.QualifiedTable;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.infra.spi.type.ordered.OrderedSPILoader;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.infra.util.yaml.YamlEngine;
@@ -107,8 +106,7 @@ class MigrationJobExecutorCallbackTest {
             mockDatabaseTypeFactory(databaseTypeFactory);
             mockGovernanceFacade(pipelineAPIFactory, createSourceDataSourceYaml(10, 20));
             mockProxyContext(pipelineContextManager);
-            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createJobConfiguration(), 0, null, mockProcessContext(),
-                    mock(PipelineDataSourceManager.class));
+            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createJobConfiguration(), 0, null, mockProcessContext(), mock(PipelineDataSourceManager.class));
             MigrationTaskConfiguration actualTaskConfig = actual.getTaskConfig();
             assertThat(getMaxPoolSize((StandardPipelineDataSourceConfiguration) actualTaskConfig.getDumperContext().getCommonContext().getDataSourceConfig()), is("10"));
             ImporterConfiguration actualImporterConfig = actualTaskConfig.getImporterConfig();
@@ -124,8 +122,8 @@ class MigrationJobExecutorCallbackTest {
     void assertBuildJobItemContextWithRuleConfigurations() {
         RuleConfiguration ruleConfig = mock(RuleConfiguration.class);
         PipelineRequiredColumnsExtractor extractor = mock(PipelineRequiredColumnsExtractor.class);
-        Map<ShardingSphereIdentifier, Collection<String>> requiredColumns = Collections.singletonMap(new ShardingSphereIdentifier("t_order"), Collections.singleton("id"));
-        when(extractor.getTableAndRequiredColumnsMap(eq(ruleConfig), anyCollection())).thenReturn(requiredColumns);
+        Map<String, Collection<String>> requiredColumns = Collections.singletonMap("T_ORDER", Collections.singleton("id"));
+        when(extractor.getTableAndRequiredColumnsMap(ruleConfig, Collections.singletonList("t_order"))).thenReturn(requiredColumns);
         AtomicReference<Collection<RuleConfiguration>> capturedRuleConfigs = new AtomicReference<>();
         try (
                 MockedStatic<OrderedSPILoader> orderedSPILoader = mockStatic(OrderedSPILoader.class);
@@ -142,8 +140,7 @@ class MigrationJobExecutorCallbackTest {
             ruleConfigs.add(ruleConfig);
             mockGovernanceFacade(pipelineAPIFactory, createSourceDataSourceYaml(10, 20));
             mockProxyContext(pipelineContextManager);
-            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(
-                    jobConfig, 0, null, mockProcessContext(), mock(PipelineDataSourceManager.class));
+            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(jobConfig, 0, null, mockProcessContext(), mock(PipelineDataSourceManager.class));
             assertThat(capturedRuleConfigs.get(), sameInstance(ruleConfigs));
             assertThat(actual.getTaskConfig().getImporterConfig().getShardingColumns("t_order"), is(Collections.singleton("id")));
         }
@@ -161,8 +158,7 @@ class MigrationJobExecutorCallbackTest {
             storageUnits.put(SOURCE_DATA_SOURCE_NAME, mock(StorageUnit.class));
             storageUnits.put(TARGET_DATA_SOURCE_NAME, mockStorageUnit(30, 40));
             mockProxyContext(pipelineContextManager, storageUnits);
-            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createJobConfiguration(), 0, null, mockProcessContext(),
-                    mock(PipelineDataSourceManager.class));
+            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createJobConfiguration(), 0, null, mockProcessContext(), mock(PipelineDataSourceManager.class));
             MigrationTaskConfiguration actualTaskConfig = actual.getTaskConfig();
             assertThat(getMaxPoolSize((StandardPipelineDataSourceConfiguration) actualTaskConfig.getDumperContext().getCommonContext().getDataSourceConfig()), is("2"));
             ImporterConfiguration actualImporterConfig = actualTaskConfig.getImporterConfig();
@@ -184,13 +180,12 @@ class MigrationJobExecutorCallbackTest {
             mockDatabaseTypeFactory(databaseTypeFactory);
             mockGovernanceFacade(pipelineAPIFactory, createSourceDataSourceYaml(10, 20));
             mockProxyContext(pipelineContextManager);
-            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(
-                    createPostgreSQLJobConfiguration(), 0, null, mockProcessContext(), mock(PipelineDataSourceManager.class));
+            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createPostgreSQLJobConfiguration(), 0, null, mockProcessContext(),
+                    mock(PipelineDataSourceManager.class));
             CreateTableConfiguration actualCreateTableConfig = actual.getTaskConfig().getCreateTableConfigurations().iterator().next();
             assertThat(actualCreateTableConfig.getSourceName(), is(new QualifiedTable("UPPER_SCHEMA", "UPPER_TABLE")));
             assertThat(actualCreateTableConfig.getTargetName(), is(new QualifiedTable("upper_schema", "t_order")));
-            assertThat(actual.getTaskConfig().getImporterConfig().getTableAndSchemaNameMapper().getQualifiedTables(),
-                    is(Collections.singletonList(new QualifiedTable("upper_schema", "t_order"))));
+            assertThat(actual.getTaskConfig().getImporterConfig().getTableAndSchemaNameMapper().getQualifiedTables(), is(Collections.singletonList(new QualifiedTable("upper_schema", "t_order"))));
         }
     }
     
@@ -211,8 +206,7 @@ class MigrationJobExecutorCallbackTest {
                     .thenReturn(IdentifierCasePolicyFactory.newLowerCaseInsensitivePolicySet().getPolicy(IdentifierScope.TABLE));
             normalizeEngine.when(() -> IdentifierNormalizeEngine.resolvePolicy(any(DatabaseType.class), same(targetDataSource), eq(IdentifierScope.TABLE)))
                     .thenReturn(IdentifierCasePolicyFactory.newSensitivePolicySet().getPolicy(IdentifierScope.TABLE));
-            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(
-                    createMySQLJobConfiguration(), 0, null, mockProcessContext(), dataSourceManager);
+            MigrationJobItemContext actual = new MigrationJobExecutorCallback().buildJobItemContext(createMySQLJobConfiguration(), 0, null, mockProcessContext(), dataSourceManager);
             CreateTableConfiguration actualCreateTableConfig = actual.getTaskConfig().getCreateTableConfigurations().iterator().next();
             assertThat(actualCreateTableConfig.getTargetName(), is(new QualifiedTable(null, "T_ORDER")));
             normalizeEngine.verify(() -> IdentifierNormalizeEngine.resolvePolicy(any(DatabaseType.class), same(targetDataSource), eq(IdentifierScope.TABLE)));
@@ -264,9 +258,8 @@ class MigrationJobExecutorCallbackTest {
     private MigrationJobConfiguration createJobConfiguration() {
         Map<String, PipelineDataSourceConfiguration> sources = new LinkedHashMap<>(1, 1F);
         sources.put(SOURCE_DATA_SOURCE_NAME, new StandardPipelineDataSourceConfiguration(createDataSourceProperties(SOURCE_JDBC_URL, 2, 3)));
-        return new MigrationJobConfiguration(createJobId(), DATABASE_NAME, databaseType, databaseType, sources,
-                new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)), Collections.singletonList("t_order"),
-                null, createJobDataNodeLine(), Collections.singletonList(createJobDataNodeLine()), 1, 3);
+        return new MigrationJobConfiguration(createJobId(), DATABASE_NAME, databaseType, databaseType, sources, new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)),
+                Collections.singletonList("t_order"), null, createJobDataNodeLine(), Collections.singletonList(createJobDataNodeLine()), 1, 3);
     }
     
     private MigrationJobConfiguration createPostgreSQLJobConfiguration() {
@@ -275,8 +268,8 @@ class MigrationJobExecutorCallbackTest {
         Map<String, PipelineDataSourceConfiguration> sources = new LinkedHashMap<>(1, 1F);
         sources.put(SOURCE_DATA_SOURCE_NAME, new StandardPipelineDataSourceConfiguration(createDataSourceProperties(SOURCE_JDBC_URL, 2, 3)));
         return new MigrationJobConfiguration(createJobId(jobDataNodeLine), DATABASE_NAME, databaseType, TypedSPILoader.getService(DatabaseType.class, "PostgreSQL"), sources,
-                new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)), Collections.singletonList("T_ORDER"),
-                Collections.singletonMap("T_ORDER", "UPPER_SCHEMA"), jobDataNodeLine, Collections.singletonList(jobDataNodeLine), 1, 3);
+                new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)), Collections.singletonList("T_ORDER"), Collections.singletonMap("T_ORDER", "UPPER_SCHEMA"),
+                jobDataNodeLine, Collections.singletonList(jobDataNodeLine), 1, 3);
     }
     
     private MigrationJobConfiguration createMySQLJobConfiguration() {
@@ -285,8 +278,8 @@ class MigrationJobExecutorCallbackTest {
         Map<String, PipelineDataSourceConfiguration> sources = new LinkedHashMap<>(1, 1F);
         sources.put(SOURCE_DATA_SOURCE_NAME, new StandardPipelineDataSourceConfiguration(createDataSourceProperties(SOURCE_JDBC_URL, 2, 3)));
         return new MigrationJobConfiguration(createJobId(jobDataNodeLine), DATABASE_NAME, databaseType, TypedSPILoader.getService(DatabaseType.class, "MySQL"), sources,
-                new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)), Collections.singletonList("T_ORDER"),
-                Collections.singletonMap("T_ORDER", null), jobDataNodeLine, Collections.singletonList(jobDataNodeLine), 1, 3);
+                new ShardingSpherePipelineDataSourceConfiguration(createRootConfiguration(4, 5)), Collections.singletonList("T_ORDER"), Collections.singletonMap("T_ORDER", null), jobDataNodeLine,
+                Collections.singletonList(jobDataNodeLine), 1, 3);
     }
     
     private String createJobId() {
@@ -311,8 +304,7 @@ class MigrationJobExecutorCallbackTest {
     
     private TransmissionProcessContext mockProcessContext() {
         TransmissionProcessContext result = mock(TransmissionProcessContext.class);
-        when(result.getProcessConfiguration()).thenReturn(new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 10, 10, null),
-                new PipelineWriteConfiguration(1, 50, null), null));
+        when(result.getProcessConfiguration()).thenReturn(new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 10, 10, null), new PipelineWriteConfiguration(1, 50, null), null));
         return result;
     }
     

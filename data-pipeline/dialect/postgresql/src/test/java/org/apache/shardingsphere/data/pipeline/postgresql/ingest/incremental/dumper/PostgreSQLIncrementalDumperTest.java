@@ -32,7 +32,6 @@ import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal
 import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal.position.PostgreSQLIncrementalPositionManager;
 import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal.position.slot.PostgreSQLSlotNameGenerator;
 import org.apache.shardingsphere.infra.exception.external.sql.type.wrapper.SQLWrapperException;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.test.infra.framework.extension.mock.AutoMockExtension;
 import org.apache.shardingsphere.test.infra.framework.extension.mock.StaticMockSettings;
 import org.junit.jupiter.api.AfterEach;
@@ -90,7 +89,6 @@ class PostgreSQLIncrementalDumperTest {
     void setUp() {
         position = new WALPosition(new PostgreSQLLogSequenceNumber(LogSequenceNumber.valueOf(100L)));
         channel = new MemoryPipelineChannel(10000, records -> {
-            
         });
         String jdbcUrl = "jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false;MODE=PostgreSQL";
         String username = "root";
@@ -103,9 +101,7 @@ class PostgreSQLIncrementalDumperTest {
     
     private void createTable(final String jdbcUrl, final String username, final String password) {
         String sql = "CREATE TABLE t_order_0 (order_id INT NOT NULL, user_id INT NOT NULL, status VARCHAR(45) NULL, PRIMARY KEY (order_id))";
-        try (
-                Connection connection = DriverManager.getConnection(jdbcUrl, username, password);
-                Statement statement = connection.createStatement()) {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, username, password); Statement statement = connection.createStatement()) {
             statement.execute(sql);
         } catch (final SQLException ex) {
             throw new SQLWrapperException(ex);
@@ -117,10 +113,8 @@ class PostgreSQLIncrementalDumperTest {
         poolProps.put("url", jdbcUrl);
         poolProps.put("username", username);
         poolProps.put("password", password);
-        DumperCommonContext commonContext = new DumperCommonContext(null,
-                new StandardPipelineDataSourceConfiguration(poolProps),
-                new ActualAndLogicTableNameMapper(Collections.singletonMap(new ShardingSphereIdentifier("t_order_0"), new ShardingSphereIdentifier("t_order"))),
-                new TableAndSchemaNameMapper(Collections.emptyMap()));
+        DumperCommonContext commonContext = new DumperCommonContext(null, new StandardPipelineDataSourceConfiguration(poolProps),
+                new ActualAndLogicTableNameMapper(Collections.singletonMap("t_order_0", "t_order")), new TableAndSchemaNameMapper(Collections.emptyMap()));
         return new IncrementalDumperContext(commonContext, "0101123456", false);
     }
     

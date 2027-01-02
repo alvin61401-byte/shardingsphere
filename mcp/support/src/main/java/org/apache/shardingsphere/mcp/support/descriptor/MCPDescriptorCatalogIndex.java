@@ -78,8 +78,7 @@ public final class MCPDescriptorCatalogIndex {
     }
     
     private static Map<String, ShardingSphereMCPResourceMetadata> createShardingSphereResourceMetadata() {
-        return CATALOG.getShardingSphereDescriptors().getResourceMetadata().stream()
-                .collect(Collectors.toMap(ShardingSphereMCPResourceMetadata::getUriTemplate, each -> each));
+        return CATALOG.getShardingSphereDescriptors().getResourceMetadata().stream().collect(Collectors.toMap(ShardingSphereMCPResourceMetadata::getUriTemplate, each -> each));
     }
     
     private static List<Entry<MCPUriTemplate, ShardingSphereMCPResourceMetadata>> createResourceMetadataTemplates() {
@@ -87,8 +86,8 @@ public final class MCPDescriptorCatalogIndex {
     }
     
     private static Map<String, MCPToolDescriptor> createToolDescriptors() {
-        return CATALOG.getProtocolDescriptors().getToolDescriptors().stream()
-                .collect(Collectors.toMap(MCPToolDescriptor::getName, each -> each, (a, b) -> b, () -> new LinkedHashMap<>(CATALOG.getProtocolDescriptors().getToolDescriptors().size(), 1F)));
+        return CATALOG.getProtocolDescriptors().getToolDescriptors().stream().collect(Collectors.toMap(MCPToolDescriptor::getName, each -> each, (oldValue, currentValue) -> currentValue,
+                () -> new LinkedHashMap<>(CATALOG.getProtocolDescriptors().getToolDescriptors().size(), 1F)));
     }
     
     private static Map<String, Collection<MCPResourceNavigationDescriptor>> createResourceNavigationDescriptors() {
@@ -169,7 +168,7 @@ public final class MCPDescriptorCatalogIndex {
      * @return resource descriptors
      */
     public static Collection<MCPResourceDescriptor> getResourceDescriptors() {
-        return RESOURCE_DESCRIPTORS.values().stream().toList();
+        return RESOURCE_DESCRIPTORS.values();
     }
     
     /**
@@ -202,8 +201,7 @@ public final class MCPDescriptorCatalogIndex {
     public static String resolveResourceKind(final String uri) {
         ShardingSphereMCPResourceMetadata metadata = SHARDINGSPHERE_RESOURCE_METADATA.get(uri);
         if (null == metadata) {
-            metadata = RESOURCE_METADATA_TEMPLATES.stream().filter(each -> each.getKey().parse(uri).isPresent())
-                    .map(Entry::getValue).findFirst().orElse(null);
+            metadata = RESOURCE_METADATA_TEMPLATES.stream().filter(each -> each.getKey().parse(uri).isPresent()).map(Entry::getValue).findFirst().orElse(null);
         }
         if (null == metadata) {
             return "resource";
@@ -217,7 +215,7 @@ public final class MCPDescriptorCatalogIndex {
      * @return tool descriptors
      */
     public static Collection<MCPToolDescriptor> getToolDescriptors() {
-        return TOOL_DESCRIPTORS.values().stream().toList();
+        return TOOL_DESCRIPTORS.values();
     }
     
     /**
@@ -236,7 +234,7 @@ public final class MCPDescriptorCatalogIndex {
      * @return prompt descriptors
      */
     public static Collection<MCPPromptDescriptor> getPromptDescriptors() {
-        return PROMPT_DESCRIPTORS.stream().toList();
+        return PROMPT_DESCRIPTORS;
     }
     
     /**
@@ -280,7 +278,7 @@ public final class MCPDescriptorCatalogIndex {
         if (!"prompt".equals(descriptor.getReferenceType())) {
             return List.of();
         }
-        return WORKFLOW_KINDS_BY_PROMPT_NAME.getOrDefault(descriptor.getReference(), List.of()).stream().toList();
+        return WORKFLOW_KINDS_BY_PROMPT_NAME.getOrDefault(descriptor.getReference(), List.of());
     }
     
     /**
@@ -289,7 +287,7 @@ public final class MCPDescriptorCatalogIndex {
      * @return completion target descriptors
      */
     public static Collection<MCPCompletionTargetDescriptor> getCompletionTargetDescriptors() {
-        return COMPLETION_TARGET_DESCRIPTORS.stream().toList();
+        return COMPLETION_TARGET_DESCRIPTORS;
     }
     
     /**
@@ -308,7 +306,7 @@ public final class MCPDescriptorCatalogIndex {
      * @return resource navigation descriptors
      */
     public static Collection<MCPResourceNavigationDescriptor> getResourceNavigationDescriptors(final String from) {
-        return RESOURCE_NAVIGATION_DESCRIPTORS_BY_FROM.getOrDefault(from, List.of()).stream().toList();
+        return RESOURCE_NAVIGATION_DESCRIPTORS_BY_FROM.getOrDefault(from, List.of());
     }
     
     /**

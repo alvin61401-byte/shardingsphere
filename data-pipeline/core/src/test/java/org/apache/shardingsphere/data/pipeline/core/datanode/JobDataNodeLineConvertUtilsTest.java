@@ -17,6 +17,7 @@
 
 package org.apache.shardingsphere.data.pipeline.core.datanode;
 
+import org.apache.shardingsphere.data.pipeline.core.ingest.dumper.mapper.ActualAndLogicTableNameMapper;
 import org.apache.shardingsphere.infra.datanode.DataNode;
 import org.junit.jupiter.api.Test;
 
@@ -51,13 +52,23 @@ class JobDataNodeLineConvertUtilsTest {
     
     @Test
     void assertConvertDataNodesToLinesWithMultipleDataSource() {
-        List<DataNode> dataNodes = Arrays.asList(new DataNode("ds_0", (String) null, "t_order_0"),
-                new DataNode("ds_0", (String) null, "t_order_2"), new DataNode("ds_1", (String) null, "t_order_1"), new DataNode("ds_1", (String) null, "t_order_3"));
+        List<DataNode> dataNodes = Arrays.asList(
+                new DataNode("ds_0", (String) null, "t_order_0"),
+                new DataNode("ds_0", (String) null, "t_order_2"),
+                new DataNode("ds_1", (String) null, "t_order_1"),
+                new DataNode("ds_1", (String) null, "t_order_3"));
         List<JobDataNodeLine> jobDataNodeLines = JobDataNodeLineConvertUtils.convertDataNodesToLines(Collections.singletonMap("t_order", dataNodes));
         assertThat(jobDataNodeLines.size(), is(2));
         JobDataNodeEntry jobDataNodeEntry = jobDataNodeLines.get(0).getEntries().iterator().next();
         assertThat(jobDataNodeEntry.getDataNodes().stream().map(DataNode::getTableName).collect(Collectors.toList()), is(Arrays.asList("t_order_0", "t_order_2")));
         jobDataNodeEntry = jobDataNodeLines.get(1).getEntries().iterator().next();
         assertThat(jobDataNodeEntry.getDataNodes().stream().map(DataNode::getTableName).collect(Collectors.toList()), is(Arrays.asList("t_order_1", "t_order_3")));
+    }
+    
+    @Test
+    void assertBuildTableNameMapper() {
+        ActualAndLogicTableNameMapper actual = JobDataNodeLineConvertUtils.buildTableNameMapper(JobDataNodeLine.unmarshal("sales:ds_0.orders|returns:ds_0.Orders"));
+        assertThat(actual.getLogicTableName("orders"), is("sales"));
+        assertThat(actual.getLogicTableName("Orders"), is("returns"));
     }
 }

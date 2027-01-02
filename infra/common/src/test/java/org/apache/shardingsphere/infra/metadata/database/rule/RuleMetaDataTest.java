@@ -95,8 +95,8 @@ class RuleMetaDataTest {
     
     @ParameterizedTest(name = "{0}")
     @MethodSource("getSingleRuleArguments")
-    void assertGetSingleRule(final String name, final boolean cached,
-                             final Class<? extends ShardingSphereRule> ruleClass, final Class<?> expectedType, final Class<? extends Throwable> expectedExceptionClass) {
+    void assertGetSingleRule(final String name, final boolean cached, final Class<? extends ShardingSphereRule> ruleClass, final Class<?> expectedType,
+                             final Class<? extends Throwable> expectedExceptionClass) {
         if (cached) {
             assertTrue(ruleMetaData.findSingleRule(RuleMetaDataShardingSphereRuleFixture.class).isPresent());
         }
@@ -187,6 +187,17 @@ class RuleMetaDataTest {
         when(mutableRule.getAttributes()).thenReturn(new RuleAttributes(attribute));
         when(attribute.findTableDataNode("foo_schema", "foo_tbl")).thenReturn(Optional.of(new DataNode("foo_ds.foo_schema.foo_tbl")));
         RuleMetaData original = new RuleMetaData(Collections.singleton(mutableRule));
+        assertThat(original.copyAndPutDataNode("foo_ds", "foo_schema", "foo_tbl"), sameInstance(original));
+    }
+    
+    @Test
+    void assertCopyAndPutDataNodeWhenExactSchemaExistsOnAnotherDataSource() {
+        DataNodeRuleAttribute dataNodes = mock(DataNodeRuleAttribute.class);
+        when(dataNodes.isDataNodeTableNameLoadedFromStorage()).thenReturn(true);
+        when(dataNodes.getAllDataNodes()).thenReturn(Collections.singletonMap("foo_tbl", Arrays.asList(new DataNode("foo_ds.Foo_Schema.foo_tbl"), new DataNode("bar_ds.foo_schema.foo_tbl"))));
+        ShardingSphereRule rule = mock(ShardingSphereRule.class);
+        when(rule.getAttributes()).thenReturn(new RuleAttributes(mock(MutableDataNodeRuleAttribute.class), dataNodes));
+        RuleMetaData original = new RuleMetaData(Collections.singleton(rule));
         assertThat(original.copyAndPutDataNode("foo_ds", "foo_schema", "foo_tbl"), sameInstance(original));
     }
     

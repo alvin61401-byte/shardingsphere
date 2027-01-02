@@ -48,7 +48,6 @@ import org.apache.shardingsphere.database.connector.core.type.DatabaseType;
 import org.apache.shardingsphere.infra.annotation.HighFrequencyInvocation;
 import org.apache.shardingsphere.infra.exception.ShardingSpherePreconditions;
 import org.apache.shardingsphere.infra.metadata.database.schema.QualifiedTable;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.infra.util.close.QuietlyCloser;
 
 import java.sql.Connection;
@@ -120,8 +119,7 @@ public final class InventoryDumper extends AbstractPipelineLifecycleRunnable imp
         IngestPosition initialPosition = dumperContext.getCommonContext().getPosition();
         log.info("Dump by calculator start, dataSource={}, table={}, initialPosition={}", dumperContext.getCommonContext().getDataSourceName(), table, initialPosition);
         List<String> columnNames = dumperContext.getQueryColumnNames();
-        TableInventoryCalculateParameter calculateParam = new TableInventoryCalculateParameter(dataSource, table,
-                columnNames, dumperContext.getUniqueKeyColumns(), QueryType.RANGE_QUERY, null);
+        TableInventoryCalculateParameter calculateParam = new TableInventoryCalculateParameter(dataSource, table, columnNames, dumperContext.getUniqueKeyColumns(), QueryType.RANGE_QUERY, null);
         Range<?> range = Range.closed(((UniqueKeyIngestPosition<?>) initialPosition).getLowerBound(), ((UniqueKeyIngestPosition<?>) initialPosition).getUpperBound());
         calculateParam.setRange(range);
         RecordTableInventoryDumpCalculator dumpCalculator = new RecordTableInventoryDumpCalculator(dumperContext.getBatchSize());
@@ -142,8 +140,8 @@ public final class InventoryDumper extends AbstractPipelineLifecycleRunnable imp
     }
     
     @HighFrequencyInvocation
-    private int dumpBatch(final List<DataRecord> dataRecords, final JobRateLimitAlgorithm rateLimitAlgorithm,
-                          final RecordTableInventoryDumpCalculator dumpCalculator, final String firstUniqueKey, final Range<?> range) {
+    private int dumpBatch(final List<DataRecord> dataRecords, final JobRateLimitAlgorithm rateLimitAlgorithm, final RecordTableInventoryDumpCalculator dumpCalculator, final String firstUniqueKey,
+                          final Range<?> range) {
         if (null != rateLimitAlgorithm) {
             rateLimitAlgorithm.intercept(PipelineSQLOperationType.SELECT, 1);
         }
@@ -215,7 +213,7 @@ public final class InventoryDumper extends AbstractPipelineLifecycleRunnable imp
                 () -> new PipelineInvalidParameterException("Insert column names count not equals ResultSet column count"));
         for (int i = 1; i <= columnCount; i++) {
             String columnName = insertColumnNames.isEmpty() ? resultSetMetaData.getColumnName(i) : insertColumnNames.get(i - 1);
-            Column column = getColumn(resultSet, resultSetMetaData, columnName, i, dumperContext.getTargetUniqueKeysNames().contains(new ShardingSphereIdentifier(columnName)));
+            Column column = getColumn(resultSet, resultSetMetaData, columnName, i, dumperContext.getTargetUniqueKeysNames().contains(columnName));
             result.addColumn(column);
         }
         result.setActualTableName(dumperContext.getActualTableName());
@@ -231,7 +229,7 @@ public final class InventoryDumper extends AbstractPipelineLifecycleRunnable imp
         Optional.ofNullable(runningStatement.get()).ifPresent(PipelineJdbcUtils::cancelStatement);
     }
     
-    private class RecordTableInventoryDumpCalculator extends AbstractRecordTableInventoryCalculator<List<DataRecord>, DataRecord> {
+    private final class RecordTableInventoryDumpCalculator extends AbstractRecordTableInventoryCalculator<List<DataRecord>, DataRecord> {
         
         RecordTableInventoryDumpCalculator(final int chunkSize) {
             super(chunkSize, StreamingRangeType.SMALL);

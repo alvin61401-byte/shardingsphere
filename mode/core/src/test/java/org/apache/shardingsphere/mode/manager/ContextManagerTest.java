@@ -248,8 +248,7 @@ class ContextManagerTest {
         setPersistServiceFacade(persistServiceFacade);
         ShardingSphereSchema emptySchema = new ShardingSphereSchema("foo_schema", databaseType);
         try (MockedStatic<GenericSchemaBuilder> schemaBuilderMock = mockStatic(GenericSchemaBuilder.class)) {
-            schemaBuilderMock.when(() -> GenericSchemaBuilder.build(any(DatabaseType.class), any(GenericSchemaBuilderMaterial.class)))
-                    .thenReturn(Collections.singletonMap("foo_schema", emptySchema));
+            schemaBuilderMock.when(() -> GenericSchemaBuilder.build(any(DatabaseType.class), any(GenericSchemaBuilderMaterial.class))).thenReturn(Collections.singletonMap("foo_schema", emptySchema));
             contextManager.reloadSchema(database, "foo_schema", "foo_ds");
         }
         verify(database).dropSchema("foo_schema");
@@ -317,6 +316,17 @@ class ContextManagerTest {
     }
     
     @Test
+    void assertReloadTableWithCaseInsensitiveIdentifier() {
+        PersistServiceFacade persistServiceFacade = mockPersistServiceFacade();
+        setPersistServiceFacade(persistServiceFacade);
+        try (MockedStatic<GenericSchemaBuilder> schemaBuilderMock = mockStatic(GenericSchemaBuilder.class)) {
+            contextManager.reloadTable(database, "foo_schema", new IdentifierValue("FOO_TBL"));
+            schemaBuilderMock.verify(() -> GenericSchemaBuilder.build(eq(Collections.singleton("foo_tbl")), eq(databaseType), any(GenericSchemaBuilderMaterial.class)));
+        }
+        verify(persistServiceFacade.getModeFacade().getMetaDataManagerService()).dropTables(database, "foo_schema", Collections.singleton("foo_tbl"));
+    }
+    
+    @Test
     void assertReloadTableWithDataSourceName() {
         PersistServiceFacade persistServiceFacade = mockPersistServiceFacade();
         setPersistServiceFacade(persistServiceFacade);
@@ -380,7 +390,7 @@ class ContextManagerTest {
     }
     
     @Test
-    void assertGetPreSelectedDatabaseNameWithJDBC() {
+    void assertGetPreSelectedDatabaseNameWithJdbc() {
         when(computeNodeInstanceContext.getInstance()).thenReturn(new ComputeNodeInstance(new JDBCInstanceMetaData("foo_id", "foo_db")));
         ShardingSphereDatabase database =
                 new ShardingSphereDatabase("foo_db", databaseType, mock(ResourceMetaData.class), mock(RuleMetaData.class), Collections.emptyList(), new ConfigurationProperties(new Properties()));

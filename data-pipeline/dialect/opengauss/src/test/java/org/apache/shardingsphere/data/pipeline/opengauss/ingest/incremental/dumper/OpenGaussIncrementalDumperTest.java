@@ -39,7 +39,6 @@ import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal
 import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal.event.CommitTXEvent;
 import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal.event.WriteRowEvent;
 import org.apache.shardingsphere.data.pipeline.postgresql.ingest.incremental.wal.position.slot.PostgreSQLSlotNameGenerator;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
@@ -110,7 +109,7 @@ class OpenGaussIncrementalDumperTest {
         PipelineChannel channel = new MemoryPipelineChannel(10, records -> {
         });
         OpenGaussIncrementalDumper dumper = new OpenGaussIncrementalDumper(createDumperContext(false), position, channel, mock());
-        final AtomicReference<Boolean> running = getRunningState(dumper);
+        AtomicReference<Boolean> running = getRunningState(dumper);
         OpenGaussLogicalReplication logicalReplication = mock(OpenGaussLogicalReplication.class);
         Plugins.getMemberAccessor().set(OpenGaussIncrementalDumper.class.getDeclaredField("logicalReplication"), dumper, logicalReplication);
         IncrementalDumperContext dumperContext = getDumperContext(dumper);
@@ -308,8 +307,7 @@ class OpenGaussIncrementalDumperTest {
         poolProps.put("username", "root");
         poolProps.put("password", "root");
         DumperCommonContext commonContext = new DumperCommonContext(null, new StandardPipelineDataSourceConfiguration(poolProps),
-                new ActualAndLogicTableNameMapper(Collections.singletonMap(new ShardingSphereIdentifier("t_order"), new ShardingSphereIdentifier("t_order"))),
-                new TableAndSchemaNameMapper(Collections.emptyMap()));
+                new ActualAndLogicTableNameMapper(Collections.singletonMap("t_order", "t_order")), new TableAndSchemaNameMapper(Collections.emptyMap()));
         return new IncrementalDumperContext(commonContext, "0101", decodeWithTX);
     }
     

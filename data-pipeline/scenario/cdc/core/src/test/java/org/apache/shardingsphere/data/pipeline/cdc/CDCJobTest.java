@@ -61,7 +61,6 @@ import org.apache.shardingsphere.infra.algorithm.core.config.AlgorithmConfigurat
 import org.apache.shardingsphere.infra.config.rule.RuleConfiguration;
 import org.apache.shardingsphere.infra.datanode.DataNode;
 import org.apache.shardingsphere.infra.instance.metadata.InstanceType;
-import org.apache.shardingsphere.infra.metadata.identifier.ShardingSphereIdentifier;
 import org.apache.shardingsphere.infra.spi.type.ordered.OrderedSPILoader;
 import org.apache.shardingsphere.infra.spi.type.typed.TypedSPILoader;
 import org.apache.shardingsphere.test.infra.framework.extension.log.LogCaptureAssertion;
@@ -100,6 +99,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -190,14 +190,66 @@ class CDCJobTest {
         logCaptureAssertion.assertErrorLog(actualException -> assertThat(((ThrowableProxy) actualException).getThrowable(), sameInstance(expectedException)));
     }
     
+    @Test
+    void assertExecuteInitTasksFailureWithMultipleItems() {
+        CDCJobConfiguration jobConfig = mockJobConfiguration(Arrays.asList(
+                new JobDataNodeLine(Collections.singletonList(new JobDataNodeEntry("logic_tbl", Collections.singletonList(new DataNode("ds_0.tbl_0"))))),
+                new JobDataNodeLine(Collections.singletonList(new JobDataNodeEntry("logic_tbl", Collections.singletonList(new DataNode("ds_0.tbl_1")))))));
+        ShardingContext shardingContext = mockShardingContext("param");
+        prepareJobTypeAndContext(jobConfig);
+        RuntimeException expectedException = new RuntimeException("init failed");
+        try (
+                MockedConstruction<PipelineProcessConfigurationPersistService> ignoredProcess = mockPersistService(
+                        new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 1, 1, null), new PipelineWriteConfiguration(1, 1, null), null));
+                MockedConstruction<CDCJobPreparer> ignoredPreparer = mockConstruction(CDCJobPreparer.class, (mock, context) -> doThrow(expectedException).when(mock).initTasks(anyCollection()));
+                MockedStatic<PipelineJobRegistry> jobRegistryMocked = mockStatic(PipelineJobRegistry.class)) {
+            CDCSink sink = mock(CDCSink.class);
+            doAnswer(invocation -> {
+                jobRegistryMocked.verify(() -> PipelineJobRegistry.stop("foo_job_id"), never());
+                return null;
+            }).when(sink).onFailure(expectedException);
+            CDCJob job = new CDCJob(sink);
+            assertThat(assertThrows(RuntimeException.class, () -> job.execute(shardingContext)), sameInstance(expectedException));
+            verify(sink).onFailure(expectedException);
+            jobRegistryMocked.verify(() -> PipelineJobRegistry.stop("foo_job_id"), atLeastOnce());
+        }
+    }
+    
+    @Test
+    void assertExecuteInitTasksFailureWhenSinkThrows() {
+        CDCJobConfiguration jobConfig = mockJobConfiguration(Arrays.asList(
+                new JobDataNodeLine(Collections.singletonList(new JobDataNodeEntry("logic_tbl", Collections.singletonList(new DataNode("ds_0.tbl_0"))))),
+                new JobDataNodeLine(Collections.singletonList(new JobDataNodeEntry("logic_tbl", Collections.singletonList(new DataNode("ds_0.tbl_1")))))));
+        ShardingContext shardingContext = mockShardingContext("param");
+        prepareJobTypeAndContext(jobConfig);
+        CDCJobAPI jobAPI = mock(CDCJobAPI.class);
+        RuntimeException expectedException = new RuntimeException("init failed");
+        RuntimeException notificationException = new IllegalStateException("notification failed");
+        try (
+                MockedStatic<TypedSPILoader> typedSPILoader = mockStatic(TypedSPILoader.class);
+                MockedConstruction<PipelineProcessConfigurationPersistService> ignoredProcess = mockPersistService(
+                        new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 1, 1, null), new PipelineWriteConfiguration(1, 1, null), null));
+                MockedConstruction<CDCJobPreparer> ignoredPreparer = mockConstruction(CDCJobPreparer.class, (mock, context) -> doThrow(expectedException).when(mock).initTasks(anyCollection()));
+                MockedStatic<PipelineJobRegistry> jobRegistryMocked = mockStatic(PipelineJobRegistry.class)) {
+            typedSPILoader.when(() -> TypedSPILoader.getService(TransmissionJobAPI.class, "STREAMING")).thenReturn(jobAPI);
+            CDCSink sink = mock(CDCSink.class);
+            doThrow(notificationException).when(sink).onFailure(expectedException);
+            CDCJob job = new CDCJob(sink);
+            assertThat(assertThrows(RuntimeException.class, () -> job.execute(shardingContext)), sameInstance(expectedException));
+            assertThat(expectedException.getSuppressed(), is(new Throwable[]{notificationException}));
+            jobRegistryMocked.verify(() -> PipelineJobRegistry.stop("foo_job_id"), atLeastOnce());
+            verify(jobAPI, atLeastOnce()).disable("foo_job_id");
+        }
+    }
+    
     @SuppressWarnings({"rawtypes", "unchecked"})
     @Test
     void assertExecuteInventorySuccessAndSkipIncrementalWhenRunning() {
         CDCJobConfiguration jobConfig = mockJobConfiguration(
                 Collections.singletonList(new JobDataNodeLine(Collections.singletonList(new JobDataNodeEntry("logic_tbl", Collections.singletonList(new DataNode("ds_0.tbl_0")))))));
-        final ShardingContext shardingContext = mockShardingContext("jobParam");
+        when(jobConfig.getSchemaTableNames()).thenReturn(Collections.singletonList("logic_tbl"));
         prepareJobTypeAndContext(jobConfig);
-        final PipelineProcessConfiguration processConfig = new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 1, 1, null),
+        PipelineProcessConfiguration processConfig = new PipelineProcessConfiguration(new PipelineReadConfiguration(1, 1, 1, null),
                 new PipelineWriteConfiguration(1, 1, new AlgorithmConfiguration("RATE_LIMIT", new Properties())), new AlgorithmConfiguration("MEMORY", new Properties()));
         when(PipelineAPIFactory.getPipelineGovernanceFacade(CONTEXT_KEY)).thenReturn(mock(PipelineGovernanceFacade.class, RETURNS_DEEP_STUBS));
         when(PipelineDistributedBarrier.getInstance(CONTEXT_KEY)).thenReturn(mock(PipelineDistributedBarrier.class));
@@ -206,14 +258,15 @@ class CDCJobTest {
         Collection<RuleConfiguration> ruleConfigs = Collections.singleton(ruleConfig);
         when(jobConfig.getDataSourceConfig().getRuleConfigurations()).thenReturn(ruleConfigs);
         PipelineRequiredColumnsExtractor extractor = mock(PipelineRequiredColumnsExtractor.class);
-        Map<ShardingSphereIdentifier, Collection<String>> requiredColumns = Collections.singletonMap(new ShardingSphereIdentifier("logic_tbl"), Collections.singleton("id"));
-        when(extractor.getTableAndRequiredColumnsMap(eq(ruleConfig), anyCollection())).thenReturn(requiredColumns);
+        Map<String, Collection<String>> requiredColumns = Collections.singletonMap("LOGIC_TBL", Collections.singleton("id"));
+        when(extractor.getTableAndRequiredColumnsMap(ruleConfig, Collections.singletonList("logic_tbl"))).thenReturn(requiredColumns);
         AtomicReference<Collection<RuleConfiguration>> capturedRuleConfigs = new AtomicReference<>();
         when(OrderedSPILoader.getServices(eq(PipelineRequiredColumnsExtractor.class), anyCollection())).thenAnswer(invocation -> {
             capturedRuleConfigs.set(invocation.getArgument(1));
             return Collections.singletonMap(ruleConfig, extractor);
         });
         AtomicReference<CDCJobItemContext> capturedContext = new AtomicReference<>();
+        ShardingContext shardingContext = mockShardingContext("jobParam");
         try (
                 MockedStatic<TypedSPILoader> typedSPILoader = mockStatic(TypedSPILoader.class);
                 MockedConstruction<PipelineProcessConfigurationPersistService> ignoredProcess = mockPersistService(processConfig);
@@ -441,8 +494,8 @@ class CDCJobTest {
     }
     
     private MockedConstruction<PipelineProcessConfigurationPersistService> mockPersistService(final PipelineProcessConfiguration processConfig) {
-        MockedConstruction<PipelineProcessConfigurationPersistService> result = mockConstruction(
-                PipelineProcessConfigurationPersistService.class, (mock, context) -> when(mock.load(CONTEXT_KEY, "STREAMING")).thenReturn(processConfig));
+        MockedConstruction<PipelineProcessConfigurationPersistService> result = mockConstruction(PipelineProcessConfigurationPersistService.class,
+                (mock, context) -> when(mock.load(CONTEXT_KEY, "STREAMING")).thenReturn(processConfig));
         when(PipelineProcessConfigurationUtils.fillInDefaultValue(processConfig)).thenReturn(processConfig);
         return result;
     }
