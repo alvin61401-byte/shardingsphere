@@ -65,12 +65,11 @@ public final class PipelineTableMetaData {
         columns.rebuild(columnMetaDataMap);
         List<PipelineColumnMetaData> columnMetaDataList = new ArrayList<>(columnMetaDataMap.values());
         Collections.sort(columnMetaDataList);
-        columnNames = Collections.unmodifiableList(columnMetaDataList.stream().map(PipelineColumnMetaData::getName).collect(Collectors.toList()));
+        columnNames = columnMetaDataList.stream().map(PipelineColumnMetaData::getName).collect(Collectors.toList());
         Optional<PipelineIndexMetaData> primaryKeyMetaData = uniqueIndexes.stream().filter(PipelineIndexMetaData::isPrimaryKey).findFirst();
         primaryKeyColumns = primaryKeyMetaData.map(optional -> optional.getColumns().stream().map(PipelineColumnMetaData::getName).collect(Collectors.toList()))
-                .orElseGet(() -> Collections.unmodifiableList(columnMetaDataList.stream().filter(PipelineColumnMetaData::isPrimaryKey)
-                        .map(PipelineColumnMetaData::getName).collect(Collectors.toList())));
-        this.uniqueIndexes = Collections.unmodifiableCollection(uniqueIndexes);
+                .orElseGet(() -> columnMetaDataList.stream().filter(PipelineColumnMetaData::isPrimaryKey).map(PipelineColumnMetaData::getName).collect(Collectors.toList()));
+        this.uniqueIndexes = uniqueIndexes;
     }
     
     /**
