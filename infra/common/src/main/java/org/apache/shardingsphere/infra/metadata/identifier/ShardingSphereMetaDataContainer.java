@@ -59,12 +59,11 @@ public final class ShardingSphereMetaDataContainer<T> {
      * @param values actual name and metadata object map
      */
     public synchronized void rebuild(final Map<String, T> values) {
-        Map<String, T> objectsByActualName = new LinkedHashMap<>(values.size(), 1F);
-        Map<String, Collection<String>> nameGroups = new LinkedHashMap<>(values.size(), 1F);
         IdentifierCasePolicy policy = identifierContext.getMetaDataPolicy(identifierScope);
-        for (Entry<String, T> entry : values.entrySet()) {
-            objectsByActualName.put(entry.getKey(), entry.getValue());
-            addToNameGroup(nameGroups, policy, entry.getKey());
+        Map<String, T> objectsByActualName = new LinkedHashMap<>(values);
+        Map<String, Collection<String>> nameGroups = new LinkedHashMap<>(objectsByActualName.size(), 1F);
+        for (String each : objectsByActualName.keySet()) {
+            addToNameGroup(nameGroups, policy, each);
         }
         snapshot = createSnapshot(objectsByActualName, nameGroups, policy);
     }
@@ -77,10 +76,9 @@ public final class ShardingSphereMetaDataContainer<T> {
     private Snapshot<T> createSnapshot(final Map<String, T> objectsByActualName, final Map<String, Collection<String>> nameGroups, final IdentifierCasePolicy policy) {
         Map<String, NameCandidates<T>> candidatesByNormalizedName = new LinkedHashMap<>(nameGroups.size(), 1F);
         for (Entry<String, Collection<String>> entry : nameGroups.entrySet()) {
-            Collection<String> identifiers = Collections.unmodifiableCollection(new LinkedList<>(entry.getValue()));
-            candidatesByNormalizedName.put(entry.getKey(), createNameCandidates(objectsByActualName, identifiers, policy));
+            candidatesByNormalizedName.put(entry.getKey(), createNameCandidates(objectsByActualName, entry.getValue(), policy));
         }
-        return new Snapshot<>(Collections.unmodifiableMap(new LinkedHashMap<>(objectsByActualName)), Collections.unmodifiableMap(candidatesByNormalizedName));
+        return new Snapshot<>(objectsByActualName, candidatesByNormalizedName);
     }
     
     private NameCandidates<T> createNameCandidates(final Map<String, T> objectsByActualName, final Collection<String> identifiers, final IdentifierCasePolicy policy) {
@@ -90,26 +88,24 @@ public final class ShardingSphereMetaDataContainer<T> {
             singleIdentifier = identifiers.iterator().next();
             singleValue = objectsByActualName.get(singleIdentifier);
         }
-        String singleUnquotedIdentifier = null;
-        T singleUnquotedValue = null;
+        String firstUnquotedIdentifier = null;
         Collection<String> unquotedIdentifiers = null;
         for (String each : identifiers) {
             if (!policy.matches(each, each, QuoteCharacter.NONE)) {
                 continue;
             }
-            if (null == singleUnquotedIdentifier) {
-                singleUnquotedIdentifier = each;
-                singleUnquotedValue = objectsByActualName.get(each);
+            if (null == firstUnquotedIdentifier) {
+                firstUnquotedIdentifier = each;
                 continue;
             }
             if (null == unquotedIdentifiers) {
                 unquotedIdentifiers = new LinkedList<>();
-                unquotedIdentifiers.add(singleUnquotedIdentifier);
+                unquotedIdentifiers.add(firstUnquotedIdentifier);
             }
             unquotedIdentifiers.add(each);
         }
-        return new NameCandidates<>(singleIdentifier, singleValue, identifiers, singleUnquotedIdentifier, singleUnquotedValue,
-                null == unquotedIdentifiers ? null : Collections.unmodifiableCollection(unquotedIdentifiers));
+        T singleUnquotedValue = null == firstUnquotedIdentifier || null != unquotedIdentifiers ? null : objectsByActualName.get(firstUnquotedIdentifier);
+        return new NameCandidates<>(singleIdentifier, singleValue, identifiers, singleUnquotedValue, unquotedIdentifiers);
     }
     
     /**
@@ -257,22 +253,20 @@ public final class ShardingSphereMetaDataContainer<T> {
         if (null == candidates) {
             return null;
         }
-        return getByUnquotedNormalizedIdentifier(currentSnapshot, candidates, identifier);
+        Collection<String> unquotedIdentifiers = candidates.getUnquotedIdentifiers();
+        return null == unquotedIdentifiers ? candidates.getSingleUnquotedValue() : resolveAmbiguousIdentifier(currentSnapshot.getObjectsByActualName(), unquotedIdentifiers, identifier);
     }
     
-    @Nullable
-    private T getByUnquotedNormalizedIdentifier(final Snapshot<T> currentSnapshot, final NameCandidates<T> candidates, final String identifier) {
-        if (!candidates.hasUnquotedIdentifier()) {
-            return null;
+    private T resolveAmbiguousIdentifier(final Map<String, T> objectsByActualName, final Collection<String> matchedIdentifiers, final String identifierValue) {
+        T result = null;
+        if (matchedIdentifiers.contains(identifierValue)) {
+            log.warn("Identifier '{}' matched multiple actual identifiers {}. Fallback to exact identifier '{}'.", identifierValue, matchedIdentifiers, identifierValue);
+            result = objectsByActualName.get(identifierValue);
         }
-        if (candidates.hasSingleUnquotedIdentifier()) {
-            return candidates.getSingleUnquotedValue();
-        }
-        T result = findExactMatch(currentSnapshot.getObjectsByActualName(), candidates.getUnquotedIdentifiers(), identifier);
         if (null != result) {
             return result;
         }
-        throw new AmbiguousIdentifierException(identifier, candidates.getUnquotedIdentifiers());
+        throw new AmbiguousIdentifierException(identifierValue, matchedIdentifiers);
     }
     
     private Optional<T> findByQuotedNormalizedIdentifier(final Snapshot<T> currentSnapshot, final IdentifierCasePolicy policy, final IdentifierValue identifierValue) {
@@ -307,20 +301,7 @@ public final class ShardingSphereMetaDataContainer<T> {
         if (null == ambiguousIdentifiers) {
             return Optional.ofNullable(currentSnapshot.getObjectsByActualName().get(matchedIdentifier));
         }
-        T exactMatchedValue = findExactMatch(currentSnapshot.getObjectsByActualName(), ambiguousIdentifiers, identifierValue.getValue());
-        if (null != exactMatchedValue) {
-            return Optional.of(exactMatchedValue);
-        }
-        throw new AmbiguousIdentifierException(identifierValue.getValue(), ambiguousIdentifiers);
-    }
-    
-    @Nullable
-    private T findExactMatch(final Map<String, T> objectsByActualName, final Collection<String> matchedIdentifiers, final String identifierValue) {
-        if (!matchedIdentifiers.contains(identifierValue)) {
-            return null;
-        }
-        log.warn("Identifier '{}' matched multiple actual identifiers {}. Fallback to exact identifier '{}'.", identifierValue, matchedIdentifiers, identifierValue);
-        return objectsByActualName.get(identifierValue);
+        return Optional.of(resolveAmbiguousIdentifier(currentSnapshot.getObjectsByActualName(), ambiguousIdentifiers, identifierValue.getValue()));
     }
     
     @Override
@@ -345,35 +326,21 @@ public final class ShardingSphereMetaDataContainer<T> {
     }
     
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    @Getter(AccessLevel.PRIVATE)
     private static final class NameCandidates<T> {
         
-        @Getter(AccessLevel.PRIVATE)
         private final String singleIdentifier;
         
-        @Getter(AccessLevel.PRIVATE)
         private final T singleValue;
         
-        @Getter(AccessLevel.PRIVATE)
         private final Collection<String> identifiers;
         
-        private final String singleUnquotedIdentifier;
-        
-        @Getter(AccessLevel.PRIVATE)
         private final T singleUnquotedValue;
         
-        @Getter(AccessLevel.PRIVATE)
         private final Collection<String> unquotedIdentifiers;
         
         private boolean hasSingleIdentifier() {
             return null != singleIdentifier;
-        }
-        
-        private boolean hasUnquotedIdentifier() {
-            return null != singleUnquotedIdentifier;
-        }
-        
-        private boolean hasSingleUnquotedIdentifier() {
-            return null == unquotedIdentifiers && null != singleUnquotedIdentifier;
         }
     }
 }

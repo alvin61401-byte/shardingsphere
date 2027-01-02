@@ -195,6 +195,22 @@ class ShardingSphereMetaDataContainerTest {
     }
     
     @Test
+    void assertFindPrefersExactIdentifierWithQuotedAmbiguousNames() {
+        ShardingSphereMetaDataContainer<String> container = createContainer(createMySQLInsensitiveRule());
+        container.rebuild(createAmbiguousValueMap());
+        assertThat(container.find(new IdentifierValue("`foo`")), is(Optional.of("value_2")));
+    }
+    
+    @Test
+    void assertFindThrowsAmbiguousIdentifierExceptionWithQuotedName() {
+        ShardingSphereMetaDataContainer<String> container = createContainer(createMySQLInsensitiveRule());
+        container.rebuild(createAmbiguousValueMap());
+        container.put("FOO", "value_3");
+        AmbiguousIdentifierException actualException = assertThrows(AmbiguousIdentifierException.class, () -> container.find(new IdentifierValue("`fOo`")));
+        assertThat(actualException.getMessage(), is("Identifier 'fOo' is ambiguous, matched actual identifiers: Foo, foo, FOO."));
+    }
+    
+    @Test
     void assertGetPrefersExactIdentifierWhenNormalizedLookupMatchesMultipleValues() {
         ShardingSphereMetaDataContainer<String> container = createContainer(createMySQLInsensitiveRule());
         container.rebuild(createAmbiguousValueMap());
